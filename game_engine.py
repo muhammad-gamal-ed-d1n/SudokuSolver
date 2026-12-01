@@ -55,4 +55,40 @@ class GameEngine:
             for ineighbour in self.get_unique_neighbours(node.index):
                 arcs.append((node, nodes[ineighbour]))
 
-        return arcs
+        return arcs # Should return 2*9*8*9 + 9*9*4 = 1620 constraints total.
+
+    def ac3(self, csp: List[Arc]) -> bool:
+        q: List[Arc] = csp
+
+        while q:
+            Ai: Node
+            Aj: Node
+            Ai, Aj = q.pop()
+
+            if self.revise(Ai, Aj):
+                if not len(Ai.domain): # If the domain is empty then we have failed.
+                    return False
+
+                for neighbour in Ai.neighbours:
+                    q.append((neighbour, Ai)) # Since we have revised Ai then we must add its neighbours.
+
+        return True
+
+
+    def revise(self, Ai: Node, Aj: Node) -> bool:
+        removed = False
+
+        for x in Ai.domain:
+            # If no value y in Aj.domain satisfies x then remove x.
+            satisfied: bool = False
+            for y in Aj.domain:
+                if x != y:
+                    satisfied = True
+                    break
+
+            # If the value was not satisfied remove it and set the removed flag.
+            if not satisfied:
+                Ai.domain.remove(x)
+                removed = True
+
+        return removed

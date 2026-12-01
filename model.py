@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Set
 
 '''
     Game:
@@ -13,9 +13,9 @@ class Game:
         This is the data structure which the AC-3 algorithm will operate on.
 '''
 class Node:
-    def __init__(self, domain: List[int], index: int, neighbours: List[Node]=[]):
-        self.domain: List[int] = domain
-        self.neighbours: List[Node] = neighbours # Should include nodes on the same row, column, and block.
+    def __init__(self, domain: List[int], index: int, neighbours: List[Node] = None):
+        self.domain: Set[int] = domain
+        self.neighbours: Set[Node] = neighbours if neighbours is not None else set() # Should include nodes on the same row, column, and block.
         self.cell: Cell = Cell(index)
 
 '''
