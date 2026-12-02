@@ -1,94 +1,228 @@
-from model import Game, Node, Arc
-from typing import List, Tuple, Set
+from __future__ import annotations
+
+from copy import deepcopy
+from time import perf_counter
+from typing import Optional
+
+from model import Arc, Game, Node
+
+
+ALL_VALUES = set(range(1, 10))
+
 
 class GameEngine:
+    """
+    Sudoku CSP engine.
+
+    Variables: 81 cells.
+    Domains: values 1..9.
+    Binary constraint between peers: Xi != Xj.
+    AC-3 is used for propagation; backtracking completes puzzles that AC-3
+    cannot solve by itself.
+    """
+
     def __init__(self, game: Game):
         self.game = game
-        self.constraints: List[Tuple[Node]] = self.initialize_constraints(game)
+        self.nodes = self._initialize_nodes(game.board)
+        self.constraints = self.build_constraint_list()
+        self.last_trace: list[str] = []
 
-    def initialize_constraints(self, game: Game):
-        board: List[int] = game.board
-        node_board: List[Node] = []
+    @staticmethod
+    def get_unique_neighbours(index: int) -> set[int]:
+        if not 0 <= index < 81:
+            raise ValueError("Cell index must be between 0 and 80.")
 
-        # Fill node board
-        for idx, num in enumerate(board):
-            if num: # If num != zero: create a node.
-                node: Node = Node(domain=[num], index=idx) # No need to assign neighbours at the moment.
-                node_board.append(node)
-            else:
-                node: Node = Node(domain=[i for i in range(1, 10)], index=idx) # Assign with domain 1-9.
-                node_board.append(node)
+        row, col = divmod(index, 9)
+        neighbours = set()
 
-        # Get constraints.
-        self.constraints = self.build_constraint_list(node_board)
-
-        # TODO: run initial arc consistency check and determine whether the game can actually be solved.
-        # If the game can't be solved this should raise an exception.
-
-    def get_unique_neighbours(self, index: int) -> Set[int]:
-        neighbours: Set[int] = []
-        row: int = index // 9
-        col: int = index % 9
-        
-        # Get row and column neighbours.
         for i in range(9):
-            neighbours.add(row * 9 + i) # Add cell index in row.
-            neighbours.add(i * 9 + col) # Add cell index in col.
+            neighbours.add(row * 9 + i)
+            neighbours.add(i * 9 + col)
 
-        # Get neighbours in same square.
-        box_row: int = (row // 3) * 3 
-        box_col: int = (col // 3) * 3
+        box_row = (row // 3) * 3
+        box_col = (col // 3) * 3
         for r in range(box_row, box_row + 3):
             for c in range(box_col, box_col + 3):
-                neighbours.add(r*9 + c)
+                neighbours.add(r * 9 + c)
 
-        neighbours.remove(index) # Remove self.
-
+        neighbours.discard(index)
         return neighbours
 
-
-    # Guarantees no duplicates and includes directed arcs in both directions of the constraint.
-    def build_constraint_list(self, nodes: List[Node]) -> List[Tuple[Arc, Arc]]:
-        arcs: List[Tuple[Arc, Arc]] = []
-
+    def _initialize_nodes(self, board: list[int]) -> list[Node]:
+        nodes = []
+        for index, value in enumerate(board):
+            domain = {value} if value != 0 else set(ALL_VALUES)
+            nodes.append(Node(domain=domain, index=index))
         for node in nodes:
-            for ineighbour in self.get_unique_neighbours(node.index):
-                arcs.append((node, nodes[ineighbour]))
+            node.neighbours = self.get_unique_neighbours(node.index)
+        return nodes
 
-        return arcs # Should return (9*9) * (8+8+4) = 1620 constraints total.
+    def build_constraint_list(self) -> list[Arc]:
+        """Build all directed arcs. There are (9*9) * (8+8+4) = 1620 arcs."""
+        return [
+            Arc(a=node.index, b=neighbour)
+            for node in self.nodes
+            for neighbour in sorted(node.neighbours)
+        ]
 
-    def ac3(self, csp: List[Arc]) -> bool:
-        q: List[Arc] = csp
+    @staticmethod
+    def revise(domains: list[set[int]], xi: int, xj: int) -> bool:
+        """Remove x from Xi if no y in Xj supports the constraint x != y."""
+        to_remove = {x for x in domains[xi]
+                     if not any(x != y for y in domains[xj])}
+        if to_remove:
+            domains[xi].difference_update(to_remove)
+            return True
+        return False
 
-        while q:
-            Ai: Node
-            Aj: Node
-            Ai, Aj = q.pop()
+    def ac3(self, domains: Optional[list[set[int]]] = None,
+            initial_arcs: Optional[list[Arc]] = None,
+            record: bool = False) -> bool:
+        """
+        Enforce arc consistency.
+        Returns False if a domain becomes empty; otherwise True.
+        The supplied domains are modified in place.
+        """
+        if domains is None:
+            domains = [set(node.domain) for node in self.nodes]
 
-            if self.revise(Ai, Aj):
-                if not len(Ai.domain): # If the domain is empty then we have failed.
+        queue = list(initial_arcs if initial_arcs is not None else self.constraints)
+        if record:
+            self.last_trace = [f"AC-3 started with {len(queue)} directed arcs."]
+
+        while queue:
+            arc = queue.pop(0)
+            if self.revise(domains, arc.a, arc.b):
+                if record:
+                    self.last_trace.append(
+                        f"Revise X{arc.a} using X{arc.b}: domain(X{arc.a}) = "
+                        f"{sorted(domains[arc.a])}"
+                    )
+                if not domains[arc.a]:
+                    if record:
+                        self.last_trace.append(
+                            f"Contradiction: domain of X{arc.a} became empty."
+                        )
                     return False
 
-                for neighbour in Ai.neighbours:
-                    q.append((neighbour, Ai)) # Since we have revised Ai then we must add its neighbours.
+                # If Xi changed, every other neighbour must be reconsidered.
+                for xk in self.nodes[arc.a].neighbours:
+                    if xk != arc.b:
+                        queue.append(Arc(xk, arc.a))
 
+        if record:
+            self.last_trace.append("AC-3 finished: all remaining arcs are consistent.")
         return True
 
+    @staticmethod
+    def _is_complete(domains: list[set[int]]) -> bool:
+        return all(len(domain) == 1 for domain in domains)
 
-    def revise(self, Ai: Node, Aj: Node) -> bool:
-        removed = False
+    def _select_unassigned_variable(self, domains: list[set[int]]) -> int:
+        """MRV: choose the unassigned cell with the smallest domain."""
+        candidates = [i for i, d in enumerate(domains) if len(d) > 1]
+        return min(candidates, key=lambda i: (len(domains[i]), i))
 
-        for x in Ai.domain:
-            # If no value y in Aj.domain satisfies x then remove x.
-            satisfied: bool = False
-            for y in Aj.domain:
-                if x != y:
-                    satisfied = True
-                    break
+    def _backtrack(self, domains: list[set[int]]) -> Optional[list[set[int]]]:
+        if any(len(d) == 0 for d in domains):
+            return None
+        if self._is_complete(domains):
+            return domains
 
-            # If the value was not satisfied remove it and set the removed flag.
-            if not satisfied:
-                Ai.domain.remove(x)
-                removed = True
+        index = self._select_unassigned_variable(domains)
+        for value in sorted(domains[index]):
+            branch = [set(d) for d in domains]
+            branch[index] = {value}
 
-        return removed
+            # Propagate the new assignment to its neighbours.
+            arcs = [Arc(neighbour, index)
+                    for neighbour in self.nodes[index].neighbours]
+            if self.ac3(branch, arcs):
+                result = self._backtrack(branch)
+                if result is not None:
+                    return result
+        return None
+
+    @staticmethod
+    def _domains_to_board(domains: list[set[int]]) -> list[int]:
+        return [next(iter(d)) if len(d) == 1 else 0 for d in domains]
+
+    @staticmethod
+    def _board_is_valid(board: list[int]) -> bool:
+        """Check that all non-zero givens obey row, column and box rules."""
+        for i, value in enumerate(board):
+            if value == 0:
+                continue
+            row, col = divmod(i, 9)
+            for j in range(9):
+                if j != col and board[row * 9 + j] == value:
+                    return False
+                if j != row and board[j * 9 + col] == value:
+                    return False
+
+            br, bc = (row // 3) * 3, (col // 3) * 3
+            for r in range(br, br + 3):
+                for c in range(bc, bc + 3):
+                    j = r * 9 + c
+                    if j != i and board[j] == value:
+                        return False
+        return True
+
+    def solve(self, board: Optional[list[int]] = None,
+              record: bool = True) -> Optional[list[int]]:
+        """
+        Return a solved board, or None if the puzzle is invalid/unsolvable.
+        The engine's original board is not modified.
+        """
+        puzzle = list(board if board is not None else self.game.board)
+        if len(puzzle) != 81 or not self._board_is_valid(puzzle):
+            if record:
+                self.last_trace = ["Input puzzle is invalid: conflicting givens."]
+            return None
+
+        domains = self._initialize_domains(puzzle)
+        if record:
+            self.last_trace = ["Initial domains created from the input board."]
+
+        if not self.ac3(domains, record=record):
+            return None
+
+        result = self._backtrack(domains)
+        if result is None:
+            if record:
+                self.last_trace.append("Backtracking found no solution.")
+            return None
+
+        solved = self._domains_to_board(result)
+        if record:
+            self.last_trace.append("Puzzle solved successfully.")
+        return solved
+
+    def _initialize_domains(self, board: list[int]) -> list[set[int]]:
+        return [{value} if value else set(ALL_VALUES) for value in board]
+
+    def solve_with_time(self, board: Optional[list[int]] = None):
+        start = perf_counter()
+        solution = self.solve(board)
+        elapsed = perf_counter() - start
+        return solution, elapsed
+
+    def validate_move(self, board: list[int], index: int, value: int) -> bool:
+        """Check whether placing value at index conflicts with current entries."""
+        if not (0 <= index < 81 and 1 <= value <= 9):
+            return False
+        candidate = list(board)
+        candidate[index] = 0
+        row, col = divmod(index, 9)
+
+        if any(candidate[row * 9 + c] == value for c in range(9)):
+            return False
+        if any(candidate[r * 9 + col] == value for r in range(9)):
+            return False
+
+        br, bc = (row // 3) * 3, (col // 3) * 3
+        for r in range(br, br + 3):
+            for c in range(bc, bc + 3):
+                if candidate[r * 9 + c] == value:
+                    return False
+        return True
