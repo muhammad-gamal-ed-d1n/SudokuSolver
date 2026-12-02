@@ -34,3 +34,13 @@ python3 main.py
 - AC-3 enforces arc consistency; it does not guarantee that every Sudoku is solved without search.
 - The generator guarantees that the returned puzzle has at least one solution. It does not currently guarantee a unique solution.
 - The GUI validates immediate conflicts while typing. It does not prove that every locally valid move can lead to a complete solution.
+
+## Visualizing the solving process
+After pressing **Solve / Record steps**:
+- Use **Next** and **Previous** to move through recorded algorithm events.
+- Use **Play** to autoplay and **Pause** to stop.
+- The board displays the state after each event. Original clues remain black; solver-derived values are blue; the active cell is highlighted.
+- **Arc Consistency Tree** opens a scrollable dependency tree. Each node is a recorded event. An arrow indicates which earlier event is treated as the cause of a later propagation/search event.
+- **Show AC-3 log** displays the textual domain-reduction trace for AC-3 on the current input.
+
+The tree is an execution/dependency visualization, not a tree of all 1620 initial arcs. Green nodes represent AC-3 reductions, yellow nodes are backtracking assignments, red nodes indicate failed branches, and purple indicates success.
