@@ -1,45 +1,51 @@
-from typing import List, Set
+from __future__ import annotations
 
-'''
-    Game:
-        Data structure representing the game state.
-'''
-class Game:
-    def __init__(self, board: List[int]):
-        self.board = board # 1D board for computational speed. Values 1-9 should be specified, empty cells = 0.
+from dataclasses import dataclass, field
+from typing import Iterable
 
-'''
-    Node:
-        This is the data structure which the AC-3 algorithm will operate on.
-'''
-class Node:
-    def __init__(self, domain: List[int], index: int, neighbours: List[Node] = None):
-        self.domain: Set[int] = domain
-        self.neighbours: Set[Node] = neighbours if neighbours is not None else set() # Should include nodes on the same row, column, and block.
-        self.cell: Cell = Cell(index)
 
-'''
-    Arc:
-        Represents constraints between nodes.
-'''
-class Arc:
-    def __init__(self, a: Node, b: Node): # Arc direction from a -> b.
-        self.a: Node = a
-        self.b: Node = b
-
-'''
-    Cell:
-        Represents a node's position on the board.
-'''
+@dataclass(frozen=True)
 class Cell:
-    def __init__(self, index: int):
-        self.index = index
-        self.row: int = index // 9
-        self.col: int = index % 9
-        self.square: int = self.get_square(index)
+    """Position of one Sudoku cell. Index is in the range 0..80."""
+    index: int
 
-    def get_square(self, index: int):
-        row: int = (index // 9) // 3 # Row of 3x3 square.
-        col: int = (index % 9) // 3 # Col of 3x3 square.
+    @property
+    def row(self) -> int:
+        return self.index // 9
 
-        return row * 3 + col
+    @property
+    def col(self) -> int:
+        return self.index % 9
+
+    @property
+    def square(self) -> int:
+        return (self.row // 3) * 3 + (self.col // 3)
+
+
+@dataclass(eq=False)
+class Node:
+    """CSP variable representing one Sudoku cell."""
+    domain: set[int]
+    index: int
+    neighbours: set[int] = field(default_factory=set)
+
+    @property
+    def cell(self) -> Cell:
+        return Cell(self.index)
+
+
+@dataclass(frozen=True)
+class Arc:
+    """Directed constraint: revise a using b."""
+    a: int
+    b: int
+
+
+class Game:
+    """Sudoku game state. Empty cells are represented by zero."""
+    def __init__(self, board: Iterable[int]):
+        self.board = list(board)
+        if len(self.board) != 81:
+            raise ValueError("A Sudoku board must contain exactly 81 values.")
+        if any(not isinstance(v, int) or v < 0 or v > 9 for v in self.board):
+            raise ValueError("Board values must be integers from 0 to 9.")

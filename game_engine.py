@@ -48,14 +48,14 @@ class GameEngine:
 
 
     # Guarantees no duplicates and includes directed arcs in both directions of the constraint.
-    def build_constraint_list(self, nodes: Node) -> List[Tuple[Arc, Arc]]:
+    def build_constraint_list(self, nodes: List[Node]) -> List[Tuple[Arc, Arc]]:
         arcs: List[Tuple[Arc, Arc]] = []
 
         for node in nodes:
             for ineighbour in self.get_unique_neighbours(node.index):
                 arcs.append((node, nodes[ineighbour]))
 
-        return arcs # Should return 2*9*8*9 + 9*9*4 = 1620 constraints total.
+        return arcs # Should return (9*9) * (8+8+4) = 1620 constraints total.
 
     def ac3(self, csp: List[Arc]) -> bool:
         q: List[Arc] = csp
